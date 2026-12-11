@@ -1,4 +1,4 @@
-﻿name: Home Assistant BRI - Multi-Agent Baseline
+name: Home Assistant BRI - Multi-Agent Baseline
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
     branches: [ master ]
 
 env:
-  PYTHON_VERSION: "3.13"
+  PYTHON_VERSION: "3.14"
 
 jobs:
   integration_agent:
@@ -47,15 +47,15 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install test dependencies
+      - name: Install test dependencies and verify advisory baseline
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          if [ -f "requirements_test.txt" ]; then
-            pip install -r requirements_test.txt
-          else
-            echo "::warning::requirements_test.txt not found, installing minimal deps"
-            pip install pytest pytest-homeassistant-custom-component homeassistant
-          fi
+          python -m pip install -r requirements_test.txt
+          python -m pip check
+          python --version | tee python-version.txt
+          python -m pip freeze | tee resolved-dependencies.txt
+          python -m pytest -q tests/test_security_baseline.py | tee security-validation.log
 
       - name: Build (syntax / import check)
         run: |
@@ -80,6 +80,9 @@ jobs:
           name: build-agent-artifacts
           path: |
             build.log
+            python-version.txt
+            resolved-dependencies.txt
+            security-validation.log
 
   test_agent:
     name: Test Agent (Pytest)
@@ -95,14 +98,15 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install test dependencies
+      - name: Install test dependencies and verify advisory baseline
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          if [ -f "requirements_test.txt" ]; then
-            pip install -r requirements_test.txt
-          else
-            pip install pytest pytest-homeassistant-custom-component homeassistant
-          fi
+          python -m pip install -r requirements_test.txt
+          python -m pip check
+          python --version | tee python-version.txt
+          python -m pip freeze | tee resolved-dependencies.txt
+          python -m pytest -q tests/test_security_baseline.py | tee security-validation.log
 
       - name: Ensure tests directory exists
         run: |
@@ -120,6 +124,7 @@ jobs:
           fi
 
       - name: Run pytest
+        shell: bash
         run: |
           start_ts=$(date +%s)
           echo "Starting tests at $(date -u)" | tee test.log
@@ -133,7 +138,7 @@ jobs:
           echo "Finished tests at $(date -u)" | tee -a test.log
           echo "METRIC job=test_agent key=test_seconds value=${test_sec}" | tee -a test.log
 
-          total_tests=$(grep -c "test_" -R tests || echo 0)
+          total_tests=$(python -c 'import xml.etree.ElementTree as ET; root=ET.parse("pytest-report.xml").getroot(); print(sum(int(s.attrib["tests"]) for s in root.iter("testsuite")))')
           echo "METRIC job=test_agent key=tests_total value=${total_tests}" | tee -a test.log
 
           exit ${exit_code}
@@ -145,6 +150,9 @@ jobs:
           path: |
             test.log
             pytest-report.xml
+            python-version.txt
+            resolved-dependencies.txt
+            security-validation.log
 
   release_agent:
     name: Release Agent (Simulated Packaging)
